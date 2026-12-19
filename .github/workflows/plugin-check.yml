@@ -1,0 +1,24 @@
+name: plugin-check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Unit tests
+        run: node --test tests/core.test.mjs tests/bridge.test.mjs tests/relay.test.mjs
+      - name: Contract self-check
+        run: node scripts/check.mjs
