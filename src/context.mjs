@@ -3,7 +3,7 @@ export const PROVIDER = "cnb-npc"
 export const PROVIDER_NAME = "CNB NPC"
 export const PROVIDER_WEBSITE = "https://cnb.cool"
 // 版本单一来源：package.json 与本常量必须一致（scripts/check.mjs 断言，UA 由它生成）。
-export const VERSION = "1.0.0"
+export const VERSION = "1.0.1"
 
 // CNB OpenAPI 根。loader 的 baseURL 用它 + /v1，relay 按 pathname 本地拦截，
 // 不会真的把 chat 请求打到这个 URL（AI 网关在流水线外会 403）。

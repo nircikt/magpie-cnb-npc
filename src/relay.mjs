@@ -83,7 +83,7 @@ function streamResponse({ promise, model, keepaliveMs, includeUsage, onCancel })
         done()
       }, (error) => {
         // 首字节之后只能走 SSE 错误帧：空行 + data 帧，再补 [DONE]
-        const payload = { error: { message: String(error?.message ?? error), type: "cnb_npc_error", code: error?.code ?? CODES.bridgeFailed } }
+        const payload = { error: { message: String(error?.message ?? error), type: "cnb_npc_error", code: error?.code ?? CODES.bridgeFailed, status: error?.status } }
         send(`\n\ndata: ${JSON.stringify(payload)}\n\n`)
         send("data: [DONE]\n\n")
         done()
@@ -108,8 +108,11 @@ function abortError() {
 
 export function createRelay({
   getAuth, fetchImpl = globalThis.fetch, catalog, onEvent = null,
-  timeoutMs = 90_000, pollMs = 2_000, keepaliveMs = 5_000, resultTtlMs = 60_000,
-  reuseMailbox = true, sandbox = true, hadAuth = () => false, onAuth = null,
+  timeoutMs = 150_000, pollMs = 2_000, keepaliveMs = 5_000, resultTtlMs = 60_000,
+  // 已结算的超时/触发失败短期记住：宿主对同一请求的自动重发（again≈1s）直接拿回同一错误，
+  // 不再建第二条 Issue、再烧一轮 NPC 流水线（超时时上游那次运行已经发生，重发 = 双倍消耗）。
+  failureTtlMs = 15_000,
+  reuseMailbox = true, sandbox = undefined, hadAuth = () => false, onAuth = null,
   registry = createIssueRegistry(), state = null,
 } = {}) {
   const note = (message, level = "info") => { try { onEvent?.(message, level) } catch { /* ignore */ } }
@@ -117,13 +120,36 @@ export function createRelay({
   const shared = state ?? {}
   shared.resultCache ??= new Map()
   shared.inflight ??= new Map()
-  const { resultCache, inflight } = shared
+  shared.failureCache ??= new Map()
+  const { resultCache, inflight, failureCache } = shared
 
   function cacheGet(key) {
     const hit = resultCache.get(key)
     if (!hit) return null
     if (Date.now() - hit.at > resultTtlMs) { resultCache.delete(key); return null }
     return hit.value
+  }
+
+  function failureGet(key) {
+    const hit = failureCache.get(key)
+    if (!hit) return null
+    if (Date.now() - hit.at > failureTtlMs) { failureCache.delete(key); return null }
+    return hit.error
+  }
+
+  function failureResponse(error, signal) {
+    if (error?.name === "AbortError" || signal?.aborted) {
+      return errorResponse(499, CODES.clientCanceled, "请求已取消")
+    }
+    if (isBridgeError(error)) {
+      return errorResponse(error.status, error.code, error.message, {
+        ...(error.signIn ? { signIn: error.signIn } : {}),
+        ...(error.retryAfter ? { retry_after: error.retryAfter } : {}),
+        ...(error.model ? { model: error.model } : {}),
+      })
+    }
+    note(`bridge crash: ${error?.message ?? error}`, "error")
+    return errorResponse(502, CODES.upstreamError, `NPC 桥接失败：${error?.message ?? error}`)
   }
 
   function startShared(key, factory) {
@@ -138,6 +164,11 @@ export function createRelay({
       return value
     }, (error) => {
       record.settled = true
+      // 只有「流水线已经触发/运行过」的终局失败才记负缓存；取消与其它错误不记。
+      if (isBridgeError(error) && (error.code === CODES.bridgeTimeout || error.code === CODES.bridgeFailed)) {
+        failureCache.set(key, { at: Date.now(), error })
+        if (failureCache.size > 100) failureCache.delete(failureCache.keys().next().value)
+      }
       throw error
     }).finally(() => {
       if (inflight.get(key) === record) inflight.delete(key)
@@ -250,6 +281,12 @@ export function createRelay({
       return { ...value, usage }
     }
 
+    const failed = failureGet(key)
+    if (failed) {
+      note(`bridge failure reused (${failed.code})：不再重开流水线`, "warn")
+      return failureResponse(failed, signal)
+    }
+
     let cached = cacheGet(key)
     let record = null
     if (!cached) {
@@ -296,18 +333,7 @@ export function createRelay({
         headers: { "content-type": "application/json; charset=utf-8" },
       })
     } catch (error) {
-      if (error?.name === "AbortError" || signal?.aborted) {
-        return errorResponse(499, CODES.clientCanceled, "请求已取消")
-      }
-      if (isBridgeError(error)) {
-        return errorResponse(error.status, error.code, error.message, {
-          ...(error.signIn ? { signIn: error.signIn } : {}),
-          ...(error.retryAfter ? { retry_after: error.retryAfter } : {}),
-          ...(error.model ? { model: error.model } : {}),
-        })
-      }
-      note(`bridge crash: ${error?.message ?? error}`, "error")
-      return errorResponse(502, CODES.upstreamError, `NPC 桥接失败：${error?.message ?? error}`)
+      return failureResponse(error, signal)
     }
   }
 }

@@ -181,7 +181,7 @@ test("plugin 工厂：config 补齐缺失模型、provider.models 跟随 npc、�
   assert.ok(provider.models["glm-5.4"])
   assert.ok(provider.models["hy4-flash"], "缺失的静态角色要补齐")
   assert.equal(provider.name, "CNB NPC")
-  assert.equal(VERSION, "1.0.0")
+  assert.equal(VERSION, "1.0.1")
 
   const models = await plugin.provider.models({}, { auth })
   assert.ok(models["qwen4-max"], "provider.models 走动态目录")
@@ -201,6 +201,47 @@ test("usage 不给 used（0 会被宿主当耗尽），窗口只是说明", asyn
   assert.equal(usage.windows.length, 1)
   assert.equal("used" in usage.windows[0], false)
   assert.equal(usage.windows[0].aside, true)
+})
+
+test("超时失败后立即重发同一请求：命中负缓存，不再建第二条 Issue / 不再烧第二轮流水线", async () => {
+  const mock = cnbMock({ commentsFor: () => [] })
+  const relay = await relayFor(mock, { timeoutMs: 50, pollMs: 1, failureTtlMs: 10_000 })
+  const first = await relay("https://api.cnb.cool/v1/chat/completions", { method: "POST", body: chatBody() })
+  assert.equal(first.status, 504)
+  const again = await relay("https://api.cnb.cool/v1/chat/completions", { method: "POST", body: chatBody() })
+  assert.equal(again.status, 504)
+  assert.equal((await again.json()).error.code, "bridge_timeout")
+  assert.equal(mock.count("POST", "/-/issues"), 1, "重发不能开第二条流水线")
+  assert.equal(mock.count("POST", "/-/npc/start"), 1)
+})
+
+test("流式请求超时：错误帧带真实 status；重发时首字节前直接回 504 JSON", async () => {
+  const mock = cnbMock({ commentsFor: () => [] })
+  const relay = await relayFor(mock, { timeoutMs: 50, pollMs: 1 })
+  const first = await relay("https://api.cnb.cool/v1/chat/completions", { method: "POST", body: chatBody({ stream: true }) })
+  assert.equal(first.status, 200)
+  const text = await first.text()
+  assert.ok(text.includes('"code":"bridge_timeout"'), `错误帧应带业务码：${text.slice(-300)}`)
+  assert.ok(text.includes('"status":504'), "错误帧应带真实状态码")
+  assert.ok(text.trimEnd().endsWith("data: [DONE]"))
+  const again = await relay("https://api.cnb.cool/v1/chat/completions", { method: "POST", body: chatBody({ stream: true }) })
+  assert.equal(again.status, 504, "负缓存命中时首字节前就给真实 HTTP 状态")
+  assert.match(again.headers.get("content-type"), /application\/json/)
+  assert.equal(mock.count("POST", "/-/issues"), 1)
+})
+
+test("负缓存会过期：上游恢复后同一请求重新开流水线并成功", async () => {
+  let healthy = false
+  const mock = cnbMock({ commentsFor: () => (healthy ? [comment("ok", "恢复后的答案")] : []) })
+  const relay = await relayFor(mock, { timeoutMs: 50, pollMs: 1, failureTtlMs: 40 })
+  const first = await relay("https://api.cnb.cool/v1/chat/completions", { method: "POST", body: chatBody() })
+  assert.equal(first.status, 504)
+  healthy = true
+  await new Promise((resolve) => setTimeout(resolve, 90))
+  const second = await relay("https://api.cnb.cool/v1/chat/completions", { method: "POST", body: chatBody() })
+  assert.equal(second.status, 200)
+  assert.equal((await second.json()).choices[0].message.content, "恢复后的答案")
+  assert.equal(mock.count("POST", "/-/issues"), 2, "负缓存过期后允许重开")
 })
 
 test("pickAnswer 门：本轮之后 + 非回显（经 relay 端到端）", async () => {

@@ -1,6 +1,6 @@
 {
   "name": "magpie-cnb-npc",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "CNB NPC: bring cnb.cool's free NPC models (deepseek-v4.1-flash / glm-5.4 / qwen4-max / kimi-k3.1-pro ...) into magpie. The AI gateway ignores the model field and always answers with hy4-flash, so this plugin routes by NPC role name through the official NpcStart API and reads the answer back from a temporary issue's comments. Paste a CNB access token plus your repo slug. Provider only: no agent tools.",
   "type": "module",
   "main": "./index.mjs",

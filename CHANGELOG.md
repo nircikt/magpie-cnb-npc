@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## 1.0.1 — 2026-12-22
+
+实机验收 `provider test` 25s 超时后追查出的三处运行时缺陷（1.0.0 只跑了单测与静态检查，未做真机对话）。
+
+### 修复
+
+1. **`sandbox` 默认不再下发**（P0，根因）：1.0.0 默认传 `sandbox: true`，实测 NPC 能触发（`success:true`、拿到 `sn`）却**从不回帖**——4 次运行（#200–#203）300s 内零评论。不传该字段（沿用流水线自身配置）后同角色 10s 回帖。现在只有显式配置布尔值才下发 `sandbox`。
+2. **`npcStart` 的 `success:false` 不再被忽略**：上游明确拒绝触发时立即 502 `bridge_failed`（带上游 `message`），不再空等整轮超时；日志补记 `buildLogUrl`。
+3. **超时/触发失败加 15s 负缓存**（`failureTtlMs`）：实测宿主对失败请求 1s 后自动重发，1.0.0 会因此建第二条 Issue、再烧一轮 NPC 流水线（#201 超时 → 1s 后 #202）。现在重发直接拿回同一错误（流式请求在首字节前返回真实 504 JSON），不再重复消耗。
+4. SSE 错误帧补 `status` 字段；流式/非流式错误映射收敛到同一个 `failureResponse()`。
+5. `timeoutMs` 默认 90s → 150s：实测回帖延迟 10–222s（37/40/59/222/45s 样本 + 本次 10s）。
+
+### 验证
+
+- `npm test`：44/44 通过（新增：sandbox 默认不下发/显式下发、`success:false` 立即失败且仍关 Issue、超时重发命中负缓存不开第二条流水线、流式错误帧带 status、负缓存过期后可恢复）。
+- `node scripts/check.mjs` 通过。
+- 真机：经 magpie 网关 `POST /v1/chat/completions`（stream）拿到 NPC 实际回帖；`magpie providers` 显示 CNB NPC 已登录且模型可用。
+
 ## 1.0.0 — 2026-12-20
 
 按 0.1.0 审计出的 35 条问题全量重写（P0 11 条 / P1 12 条 / P2 12 条）。

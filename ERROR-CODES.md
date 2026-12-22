@@ -10,10 +10,10 @@
 | `scope_denied` | 429 | 403：令牌缺 Issue 读写 / `repo-npc-start`，或仓库只读 | 账号级短休（`retry-after: 30`），**不搁置模型** | 补权限 |
 | `rate_limited` | 429 | 上游 429 | 换号/退避（`retry-after: 10`） | 降低并发 |
 | `model_unavailable` | 404 | 角色不在该 NPC 的 `settings.yml` 里，或 `npcStart` 回 404 | 只搁置该模型 | 看 `/v1/models` |
-| `bridge_timeout` | 504 | 单轮桥接超过 `timeoutMs`（默认 90s） | 重试/换模型 | 稍后重试，检查上游排队 |
+| `bridge_timeout` | 504 | 单轮桥接超过 `timeoutMs`（默认 150s） | 宿主 1s 后自动重发时命中 15s 负缓存拿回同一错误，**不会**再开第二条流水线 | 稍后手动重试；若 `sn` 有值却永不回帖，确认没配 `sandbox: true` |
+| `bridge_failed` | 502 | `npc/start` 返回 `success:false`（额度/权限/参数被上游拒绝），或建 Issue 未返回编号 | 立即失败，不空等；同请求短时重发命中负缓存 | 看 `message` |
 | `upstream_unavailable` | 502/503 | 网络失败、DNS、连接被重置 | 可重试 | 本轮重试 |
 | `upstream_error` | 502 | CNB 5xx、响应非预期 | 可重试 | 本轮重试 |
-| `bridge_failed` | 502 | 建 Issue 未返回编号等内部失败 | 可重试 | 看日志 |
 | `invalid_request` | 400 | 请求体不是 JSON、缺 `model`、`messages` 为空 | 不重试 | 修请求 |
 | `unsupported_parameter` | 400 | 传了 `tools` / `functions` / `tool_choice` / `response_format` | 不重试 | 换模型或去掉参数 |
 | `unsupported_content` | 400 | 多模态 part（图片/音频/文件） | 不重试 | 改用纯文本模型 |

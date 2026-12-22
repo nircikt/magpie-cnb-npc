@@ -182,7 +182,8 @@ export function createIssue({ token, repo, title, body, fetchImpl, signal, timeo
   return api(`/${repo}/-/issues`, { token, method: "POST", body: { title, body }, fetchImpl, signal, timeoutMs })
 }
 
-export function npcStart({ token, repo, npc, userPrompt, title, sandbox = true, fetchImpl, signal, timeoutMs }) {
+// sandbox 无默认值：undefined 时请求体不带该字段（实测传 true 时 NPC 不回帖）。
+export function npcStart({ token, repo, npc, userPrompt, title, sandbox, fetchImpl, signal, timeoutMs }) {
   return api(`/${repo}/-/npc/start`, {
     token,
     method: "POST",

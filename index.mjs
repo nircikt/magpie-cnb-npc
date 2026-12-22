@@ -39,11 +39,13 @@ export const CnbNpcPlugin = async (input = {}, options = {}) => {
     hadAuth: () => state.authed,
     onAuth: () => { state.authed = true },
     reuseMailbox: options?.reuseMailbox !== false,
-    sandbox: options?.sandbox !== false,
-    timeoutMs: positive(options?.timeoutMs, 90_000),
+    // 默认不传 sandbox：实测传 true 会让 NPC 不回帖；只有显式布尔配置才下发。
+    sandbox: typeof options?.sandbox === "boolean" ? options.sandbox : undefined,
+    timeoutMs: positive(options?.timeoutMs, 150_000),
     pollMs: positive(options?.pollMs, 2_000),
     keepaliveMs: positive(options?.keepaliveMs, 5_000),
     resultTtlMs: positive(options?.resultTtlMs, 60_000),
+    failureTtlMs: positive(options?.failureTtlMs, 15_000),
   }
 
   return {

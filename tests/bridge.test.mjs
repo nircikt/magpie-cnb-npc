@@ -21,9 +21,34 @@ test("桥接主路径：建 Issue → 启动 NPC → 取回回答 → 关 Issue"
   assert.equal(mock.count("PATCH", "/-/issues/42"), 1, "临时 Issue 必须关掉")
   const startBody = JSON.parse(mock.calls.find((c) => c.url.endsWith("/-/npc/start")).body)
   assert.equal(startBody.npc, "@npc/WorkBuddyCode(deepseek-v4.1-flash)")
-  assert.equal(startBody.sandbox, true)
+  assert.equal("sandbox" in startBody, false, "默认不下发 sandbox：实测传 true 时 NPC 能触发却永不回帖")
   assert.equal(startBody.sync, false)
   assert.ok(startBody.userPrompt.includes("issue #42"))
+})
+
+test("sandbox 只在显式配置布尔值时下发", async () => {
+  for (const value of [true, false]) {
+    const mock = cnbMock({ answer: "ok" })
+    await bridgeChat({
+      ...base, messages: msg("hi"), fetchImpl: mock.fetchImpl, pollMs: 1, timeoutMs: 5_000, sandbox: value,
+    })
+    const startBody = JSON.parse(mock.calls.find((c) => c.url.endsWith("/-/npc/start")).body)
+    assert.equal(startBody.sandbox, value)
+  }
+})
+
+test("npcStart 返回 success:false → 立即 502 bridge_failed，不空等整轮、不轮询评论、仍关 Issue", async () => {
+  const mock = cnbMock({ startBody: { sn: "sn-x", success: false, message: "NPC quota exceeded" }, commentsFor: () => [] })
+  const started = Date.now()
+  await assert.rejects(
+    bridgeChat({ ...base, messages: msg("hi"), fetchImpl: mock.fetchImpl, pollMs: 1, timeoutMs: 60_000 }),
+    (error) => error instanceof BridgeError && error.status === 502 && error.code === CODES.bridgeFailed
+      && error.message.includes("NPC quota exceeded"),
+  )
+  assert.ok(Date.now() - started < 2_000, "不能等到 timeoutMs")
+  assert.equal(mock.commentReads, 0, "触发失败不该再轮询评论")
+  assert.equal(mock.count("POST", "/-/npc/start"), 1, "触发失败不自动重发")
+  assert.equal(mock.count("PATCH", "/-/issues/42"), 1, "临时 Issue 仍然要关")
 })
 
 test("POST 失败不自动重试（否则重复 Issue + 重复流水线）", async () => {

@@ -42,11 +42,12 @@ magpie plugin login cnb-npc
 | 选项 | 缺省 | 说明 |
 |---|---|---|
 | `reuseMailbox` | `true` | 同一段对话（首条消息相同）复用同一条信箱 Issue，少 2 次 API 且不刷屏 issue 列表 |
-| `sandbox` | `true` | 触发 NPC 时传 `sandbox: true`，尽量把流水线限制在沙箱里 |
-| `timeoutMs` | `90000` | 单轮桥接上限（含轮询），超时回 504 |
+| `sandbox` | 不传 | 默认不下发，沿用 NPC 流水线自身配置。**实测传 `true` 会让 NPC 能触发却永不回帖**（2026-12-22），只有显式配 `true`/`false` 才下发 |
+| `timeoutMs` | `150000` | 单轮桥接上限（含轮询），超时回 504；实测回帖延迟 10–222s |
 | `pollMs` | `2000` | 首次轮询间隔；之后按 1.5 倍退避，封顶 8s |
 | `keepaliveMs` | `5000` | 流式响应等待期间的 SSE 注释帧间隔（`x-magpie-sign-in` 之外的唯一保活手段） |
 | `resultTtlMs` | `60000` | 同一请求（模型+消息+参数）的结果复用窗口，防止宿主 fallback 重复开流水线 |
+| `failureTtlMs` | `15000` | 超时/触发失败后的负缓存窗口：宿主 1s 后自动重发同一请求直接拿回同一错误，不再开第二条流水线 |
 
 ## 能力边界
 
@@ -69,14 +70,16 @@ magpie plugin login cnb-npc
 | 401 `sign_in_expired` | 令牌被吊销 | 重新生成令牌后重登 |
 | 429 `scope_denied` | 令牌缺 Issue 读写 / `repo-npc-start`；或仓库只读 | 补权限后等 30s（响应带 `retry-after`） |
 | 404 `model_unavailable` | 角色不在该 NPC 的 `settings.yml` 里 | 看 `/v1/models`；角色名=模型名 |
-| 504 `bridge_timeout` | NPC 90s 内没回帖（排队/额度/角色忙） | 稍后重试；看临时 Issue 里 NPC 是否报错 |
+| 504 `bridge_timeout` | NPC 150s 内没回帖（排队/额度/角色忙） | 稍后重试；看临时 Issue 里 NPC 是否报错；若日志里 `sn` 有值但永不回帖，先确认没配 `sandbox: true` |
+| 502 `bridge_failed` | `npc/start` 返回 `success:false`（额度/权限/参数被上游拒绝） | 看错误文案里的 `message`；不再空等整轮超时 |
+| 200 流式只有 `: keepalive` 后无正文 | 上游 NPC 未回帖，桥接在超时后发 SSE 错误帧 | 同 504 |
 | 502 `upstream_error` | CNB 5xx、网络抖动 | 已按方法分档重试（GET 3 次、POST 单发），仍失败就重试本轮 |
 | Issue 没被关闭 | 清理请求失败（会被记 `warn`） | 手动关掉；不会影响下一次请求 |
-| 回答里带“我无法访问…” | NPC 执行了仓库上下文而不是纯回答 | 换 `sandbox: false` 或换角色重试；这是上游行为 |
+| 回答里带“我无法访问…” | NPC 执行了仓库上下文而不是纯回答 | 换角色重试；这是上游行为 |
 
 ## 安全
 
-- 这条通路会在**你自己的仓库里**触发 NPC 流水线，NPC 对仓库有写权限。插件已做三件事：`sandbox: true`（默认）、prompt 里硬约束“不要改文件/不要执行命令/只发一条评论”、每次回答只认 NPC 作者的评论。
+- 这条通路会在**你自己的仓库里**触发 NPC 流水线，NPC 对仓库有写权限。插件已做三件事：prompt 里硬约束“不要改文件/不要执行命令/只发一条评论”、每次回答只认 NPC 作者的评论、`sandbox` 默认不下发（沿用流水线自身配置；传 `true` 实测导致不回帖，故不默认开启）。
 - 仍然建议：**用一条专用的信箱仓库**（只有 Issue、没有源码/密钥），不要在放生产代码或凭据的仓库上登录。
 - 令牌只存 magpie 凭据库；插件不打印令牌（`accountId` 是令牌的 sha256 前缀，仅用于多账号区分）。
 - 桥接会把对话原文写进 Issue 正文的 prompt 里——**等于把对话内容发到 CNB 服务端**，涉及敏感内容时请勿使用。

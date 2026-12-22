@@ -178,8 +178,10 @@ export function createIssueRegistry({ ttlMs = 15 * 60_000, max = 200 } = {}) {
 export async function bridgeChat({
   token, repo, npc, model, messages,
   fetchImpl = globalThis.fetch, signal,
-  timeoutMs = 90_000, pollMs = 2_000, reqId = "",
-  onEvent = null, sandbox = true, reuse = true, registry = null,
+  timeoutMs = 150_000, pollMs = 2_000, reqId = "",
+  // sandbox 默认不传：2026-12-22 实测传 true 时 NPC 能触发（success:true）却从不回帖，
+  // 不传则沿用 NPC 流水线自身配置、10–60s 正常回帖。只有用户显式配置布尔值才下发。
+  onEvent = null, sandbox = undefined, reuse = true, registry = null,
 } = {}) {
   const note = (message, level = "info") => { try { onEvent?.(message, level) } catch { /* 日志通道异常不影响桥接 */ } }
   const conversation = buildConversation(messages)
@@ -217,16 +219,22 @@ export async function bridgeChat({
       title: `npc-bridge ${reqId || model}`.slice(0, 120),
       sandbox, fetchImpl, signal,
     })
-    note(`npc started sn=${started?.sn ?? ""}`)
+    // success:false = 上游明确拒绝触发（额度/权限/参数），不必空等整轮超时。
+    if (started?.success === false) {
+      throw new BridgeError(`NPC 触发失败：${started?.message || "上游未接受本次运行"}`, {
+        status: 502, code: CODES.bridgeFailed, model,
+      })
+    }
+    note(`npc started sn=${started?.sn ?? ""}${started?.buildLogUrl ? ` log=${started.buildLogUrl}` : ""}`)
 
-    const deadline = startedAt + Math.max(5_000, Number(timeoutMs) || 90_000)
+    const deadline = startedAt + Math.max(5_000, Number(timeoutMs) || 150_000)
     let attempt = 0
     for (;;) {
       const wait = Math.min(Math.max(Number(pollMs) || 2_000, 1) * (1 + attempt * 0.5), MAX_POLL_MS)
       await sleep(wait, signal)
       attempt += 1
       if (Date.now() > deadline) {
-        throw new BridgeError(`NPC ${Math.round((Number(timeoutMs) || 90_000) / 1000)}s 内未回帖（模型 ${model}）`, {
+        throw new BridgeError(`NPC ${Math.round((Number(timeoutMs) || 150_000) / 1000)}s 内未回帖（模型 ${model}）`, {
           status: 504, code: CODES.bridgeTimeout, model,
         })
       }
