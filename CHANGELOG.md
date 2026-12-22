@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## 1.0.2 — 2026-12-22
+
+运行时代码与 1.0.1 相同；只修发布门脚本 `scripts/verify-release.mjs` 在 Windows 上的两处误报（1.0.1 首次真跑发布门时暴露）：
+
+1. 全部改用 `execFileSync(cmd, args)` 参数数组，不再拼 shell 字符串——Windows `cmd` 会把 `git ls-remote --tags origin v1.0.1^{}` 里的 `^` 当转义符吃掉导致远端 tag 恒为空；`git ls-remote` 网络抖动重试 3 次，仍失败退回 `gh api repos/<slug>/commits/<tag>`。
+2. 装机副本改按 `plugins/node_modules/<包名>/package.json` 定位并用 `readdirSync` 兜底，不再调用 Unix `ls`（Windows 报 `'ls' is not recognized`）。
+
+### 验证
+
+- `npm test` 44/44、`node scripts/check.mjs` 通过。
+- `node scripts/verify-release.mjs v1.0.2 magpie-cnb-npc#<sha>` exit 0（七项门）。
+
 ## 1.0.1 — 2026-12-22
 
 实机验收 `provider test` 25s 超时后追查出的三处运行时缺陷（1.0.0 只跑了单测与静态检查，未做真机对话）。

@@ -181,7 +181,7 @@ test("plugin 工厂：config 补齐缺失模型、provider.models 跟随 npc、�
   assert.ok(provider.models["glm-5.4"])
   assert.ok(provider.models["hy4-flash"], "缺失的静态角色要补齐")
   assert.equal(provider.name, "CNB NPC")
-  assert.equal(VERSION, "1.0.1")
+  assert.equal(VERSION, "1.0.2")
 
   const models = await plugin.provider.models({}, { auth })
   assert.ok(models["qwen4-max"], "provider.models 走动态目录")
